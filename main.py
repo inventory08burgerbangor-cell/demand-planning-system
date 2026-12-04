@@ -813,6 +813,13 @@ def get_effective_history_months(
     except Exception:
         value = 8
 
+    # history_months adalah BATAS MAKSIMAL histori, bukan jumlah
+    # bulan yang wajib tersedia. Jika histori aktual hanya 4 bulan
+    # sementara setting 8 bulan, jumlah efektif yang benar-benar
+    # dapat digunakan adalah 4 bulan.
+    if available_history is not None:
+        return min(max(1, value), len(available_history))
+
     return max(1, value)
 
 
@@ -3701,55 +3708,44 @@ elif menu == "✅ Validasi":
             st.session_state.forecast_setting
         )
 
-        history_required = get_effective_history_months(
+        # Minimum 3 bulan adalah kebutuhan minimum algoritma item-level.
+        # Setting history_months hanya membatasi MAKSIMAL histori yang
+        # digunakan; setting 8 tidak berarti wajib tersedia 8 bulan.
+        minimum_history_required = 3
+        effective_history = get_effective_history_months(
             current_setting,
             available_history,
         )
 
-        if get_history_mode(current_setting):
-
-            if len(available_history) > 0:
-
-                history_status = "OK"
-
-                history_description = (
-                    f"Tersedia {len(available_history)} bulan histori "
-                    "dan mode semua histori aktif; seluruh histori "
-                    "sebelum periode forecast akan digunakan"
-                )
-
-            else:
-
-                history_status = "ERROR"
-
-                history_description = (
-                    "Tidak ada histori sebelum periode forecast"
-                )
-
-        elif len(available_history) >= history_required:
+        if len(available_history) >= minimum_history_required:
 
             history_status = "OK"
 
-            history_description = (
-                f"Tersedia {len(available_history)} bulan "
-                f"histori, membutuhkan {history_required} bulan"
-            )
-
-        elif len(available_history) > 0:
-
-            history_status = "ERROR"
-
-            history_description = (
-                f"Hanya tersedia {len(available_history)} bulan "
-                f"histori, membutuhkan {history_required} bulan"
-            )
+            if get_history_mode(current_setting):
+                history_description = (
+                    f"Tersedia {len(available_history)} bulan histori; "
+                    "seluruh histori sebelum periode forecast akan digunakan"
+                )
+            else:
+                configured_history = get_effective_history_months(
+                    current_setting
+                )
+                history_description = (
+                    f"Tersedia {len(available_history)} bulan histori; "
+                    f"akan menggunakan {effective_history} bulan "
+                    f"(maksimal sesuai setting {configured_history} bulan). "
+                    "Bulan antara yang tidak memiliki actual akan dihitung "
+                    "secara recursive forecasting."
+                )
 
         else:
 
             history_status = "ERROR"
 
             history_description = (
-                "Tidak ada histori sebelum periode forecast"
+                f"Hanya tersedia {len(available_history)} bulan histori; "
+                f"minimal {minimum_history_required} bulan actual diperlukan "
+                "untuk menjalankan metode forecasting."
             )
 
         validation_results.append(
@@ -4058,31 +4054,13 @@ elif menu == "🔮 Forecast":
                     "Silakan selesaikan Validasi Data terlebih dahulu."
                 )
 
-            elif not available_history:
+            elif len(available_history) < 3:
 
                 st.error(
-                    "Tidak ada histori yang tersedia "
-                    "sebelum periode forecast."
-                )
-
-            elif (
-                not get_history_mode(setting)
-                and len(available_history) < get_effective_history_months(
-                    setting,
-                    available_history,
-                )
-            ):
-
-                effective_history = get_effective_history_months(
-                    setting,
-                    available_history,
-                )
-
-                st.error(
-                    f"Histori tersedia hanya "
-                    f"{len(available_history)} bulan, "
-                    f"sedangkan setting membutuhkan "
-                    f"{effective_history} bulan."
+                    f"Histori actual tersedia hanya {len(available_history)} bulan. "
+                    "Minimal 3 bulan actual diperlukan untuk forecasting. "
+                    "Jumlah bulan pada setting adalah batas maksimal histori, "
+                    "bukan jumlah minimum yang wajib tersedia."
                 )
 
             else:
