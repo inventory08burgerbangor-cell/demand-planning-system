@@ -505,6 +505,89 @@ def parse_period(period, default_year=None):
     return None
 
 
+def parse_history_period(period, forecast_period):
+    """
+    Parse periode Data OUT dengan tahun implisit yang ditentukan
+    relatif terhadap bulan target forecast.
+
+    Jika tahun tercantum pada data, tahun eksplisit selalu dipakai.
+    Jika data hanya berisi nama/angka bulan, bulan tersebut dipetakan
+    ke kejadian terakhir sebelum periode target.
+
+    Contoh target Januari 2027:
+        Agustus-November -> Agustus-November 2026
+        Desember         -> Desember 2026
+        Januari          -> Januari 2026 (bukan target Januari 2027)
+    """
+    target = parse_period(forecast_period)
+
+    if target is None:
+        return parse_period(period)
+
+    # Tahun eksplisit / tanggal lengkap pada data harus dipertahankan.
+    parsed = parse_period(period)
+
+    if parsed is not None:
+        return parsed
+
+    text = _clean_text(period)
+
+    if not text:
+        return None
+
+    normalized = (
+        text.lower()
+        .replace(",", " ")
+        .replace(".", " ")
+        .replace("-", " ")
+        .replace("/", " ")
+        .replace("_", " ")
+    )
+    normalized = re.sub(r"\\s+", " ", normalized).strip()
+    tokens = normalized.split()
+
+    month_number = None
+    has_explicit_year = any(
+        token.isdigit() and len(token) == 4
+        for token in tokens
+    )
+
+    if has_explicit_year:
+        return parse_period(period)
+
+    for token in tokens:
+        if token in MONTH_MAP:
+            month_number = MONTH_MAP[token]
+            break
+
+    # Format angka bulan 1-12, misalnya 8 atau "08".
+    if month_number is None and len(tokens) == 1 and tokens[0].isdigit():
+        candidate = int(tokens[0])
+        if 1 <= candidate <= 12:
+            month_number = candidate
+
+    if month_number is None:
+        # Pertahankan dukungan format lain yang memiliki default year.
+        return parse_period(period, default_year=target.year)
+
+    # Bulan sebelum target berada di tahun target.
+    # Bulan yang sama/lebih besar berada di tahun sebelumnya.
+    year = (
+        target.year
+        if month_number < target.month
+        else target.year - 1
+    )
+
+    try:
+        return pd.Timestamp(
+            year=year,
+            month=month_number,
+            day=1,
+        )
+    except Exception:
+        return None
+
+
 # =========================================================
 # WAPE
 # =========================================================
@@ -1697,9 +1780,9 @@ def prepare_item_history(
 
     work["_periode"] = (
         work["Bulan"].apply(
-            lambda x: parse_period(
+            lambda x: parse_history_period(
                 x,
-                default_year=forecast_date.year,
+                forecast_date,
             )
         )
     )
@@ -1877,9 +1960,9 @@ def _prepare_item_actual_history(
         )
 
     work["_periode"] = work["Bulan"].apply(
-        lambda x: parse_period(
+        lambda x: parse_history_period(
             x,
-            default_year=forecast_date.year,
+            forecast_date,
         )
     )
 
@@ -2008,18 +2091,13 @@ def recursive_forecast_to_target(
     """
     Forecast recursive sampai target untuk SATU metode.
 
-    Contoh actual Agustus-November -> target Januari:
+    Contoh actual Jan-Ags -> target Okt:
         metode X
-        November -> forecast Desember -> forecast Januari
+        Ags -> forecast Sep -> forecast Okt
 
-    Jika actual bulan intermediate tersedia, actual tersebut otomatis
-    meng-override forecast untuk bulan itu. Jika actual tidak tersedia,
-    bulan tersebut dihitung sebagai forecast intermediate dan hasilnya
-    menjadi input recursive untuk bulan berikutnya.
-
-    Contoh: target Januari 2027 dengan actual terakhir November 2026
-    tetap dapat dihitung meskipun tidak ada baris actual Desember 2026.
-    Forecast intermediate hanya menjadi input recursive dan tidak masuk WAPE.
+    Jika actual September tersedia, actual tersebut otomatis
+    meng-override forecast September. Forecast intermediate
+    hanya menjadi input recursive dan tidak masuk WAPE.
     """
 
     values = np.asarray(
