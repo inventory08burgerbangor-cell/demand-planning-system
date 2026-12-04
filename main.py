@@ -3770,33 +3770,49 @@ elif menu == "✅ Validasi":
         # STATUS DATA
         # -------------------------------------------------
 
-        critical_statuses = [
-            row["Status"]
+        # Hanya status ERROR yang memblokir forecasting.
+        # WARNING (misalnya data duplikat) ditampilkan sebagai peringatan,
+        # karena baris duplikat akan diagregasi saat proses forecasting.
+        error_rows = [
+            row
             for row in validation_results
-            if row["Validasi"] != "Data Duplikat"
+            if str(row.get("Status", "")).strip().upper() == "ERROR"
         ]
 
-        critical_ok = all(
-            status == "OK"
-            for status in critical_statuses
-        )
+        warning_rows = [
+            row
+            for row in validation_results
+            if str(row.get("Status", "")).strip().upper() == "WARNING"
+        ]
 
-        if critical_ok:
+        st.session_state.data_valid = len(error_rows) == 0
 
-            st.session_state.data_valid = True
+        if st.session_state.data_valid:
 
             st.success(
                 "Data siap digunakan untuk forecasting."
             )
 
-        else:
+            if warning_rows:
+                st.warning(
+                    "Terdapat peringatan yang tidak memblokir forecasting: "
+                    + "; ".join(
+                        f"{row['Validasi']}: {row['Keterangan']}"
+                        for row in warning_rows
+                    )
+                )
 
-            st.session_state.data_valid = False
+        else:
 
             st.error(
                 "Masih terdapat masalah pada data. "
                 "Perbaiki validasi ERROR sebelum forecasting."
             )
+
+            for row in error_rows:
+                st.error(
+                    f"{row['Validasi']}: {row['Keterangan']}"
+                )
 
         if duplicate_count > 0:
 
